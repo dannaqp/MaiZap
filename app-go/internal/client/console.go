@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"time"
+	"unicode"
 
 	"maizap/internal/protocol"
 )
@@ -119,8 +120,11 @@ func (c *Console) register() error {
 	if err != nil {
 		return err
 	}
-	password, err := c.askRequired("Contraseña (mínimo 8 caracteres)")
+	password, err := c.askRequired("Contraseña (mín. 8 caracteres, 1 mayúscula, 1 minúscula, 1 número y 1 símbolo)")
 	if err != nil {
+		return err
+	}
+	if err := validatePasswordStrength(password); err != nil {
 		return err
 	}
 	site, err := c.askRequired("Sede (A o B)")
@@ -362,6 +366,42 @@ func (c *Console) showError(err error) {
 
 func (c *Console) printf(format string, args ...any) {
 	fmt.Fprintf(c.out, format, args...)
+}
+
+func validatePasswordStrength(pw string) error {
+	var hasUpper, hasLower, hasDigit, hasSpecial bool
+	for _, r := range pw {
+		switch {
+		case unicode.IsUpper(r):
+			hasUpper = true
+		case unicode.IsLower(r):
+			hasLower = true
+		case unicode.IsDigit(r):
+			hasDigit = true
+		case unicode.IsPunct(r) || unicode.IsSymbol(r):
+			hasSpecial = true
+		}
+	}
+	var missing []string
+	if len([]rune(pw)) < 8 {
+		missing = append(missing, "mínimo 8 caracteres")
+	}
+	if !hasUpper {
+		missing = append(missing, "una mayúscula")
+	}
+	if !hasLower {
+		missing = append(missing, "una minúscula")
+	}
+	if !hasDigit {
+		missing = append(missing, "un número")
+	}
+	if !hasSpecial {
+		missing = append(missing, "un carácter especial")
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("la contraseña debe incluir: %s", strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 func splitList(value string) []string {

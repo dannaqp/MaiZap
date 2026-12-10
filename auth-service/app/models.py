@@ -1,3 +1,4 @@
+import re
 from typing import Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
@@ -15,6 +16,22 @@ class RegisterRequest(BaseModel):
     @classmethod
     def normalize_username(cls, v: str) -> str:
         return v.strip().lower()
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_complexity(cls, v: str) -> str:
+        missing = []
+        if not re.search(r"[A-Z]", v):
+            missing.append("una mayúscula")
+        if not re.search(r"[a-z]", v):
+            missing.append("una minúscula")
+        if not re.search(r"\d", v):
+            missing.append("un número")
+        if not re.search(r"[^A-Za-z0-9]", v):
+            missing.append("un carácter especial")
+        if missing:
+            raise ValueError("La contraseña debe incluir al menos: " + ", ".join(missing))
+        return v
 
 
 class LoginRequest(BaseModel):

@@ -1,4 +1,6 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from app.config import Settings, get_settings
 from app.routes import router as auth_router
@@ -30,6 +32,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = cfg
     app.state.store = UserStore(cfg.db_path)
     bootstrap_admin(app.state.store, cfg)
+
+    @app.exception_handler(RequestValidationError)
+    async def sanitized_validation_exception_handler(
+        _request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        sanitized_errors = []
+        for err in exc.errors():
+            clean_err = {
+                "type": err.get("type"),
+                "loc": err.get("loc"),
+                "msg": err.get("msg"),
+            }
+            sanitized_errors.append(clean_err)
+        return JSONResponse(status_code=422, content={"detail": sanitized_errors})
 
     @app.get("/health")
     def health():

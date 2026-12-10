@@ -15,7 +15,7 @@ def client(tmp_path):
         host="127.0.0.1",
         port=8000,
         admin_user="admin",
-        admin_password="AdminPrueba123",
+        admin_password="AdminPrueba123*",
     )
     app = create_app(cfg)
     return TestClient(app), app, cfg
@@ -25,12 +25,12 @@ def test_password_is_hashed(client):
     test_client, app, _ = client
     resp = test_client.post(
         "/auth/register",
-        json={"username": "emilio.c", "password": "ClaveEmilio123", "sede": "Sede B"},
+        json={"username": "emilio.c", "password": "ClaveEmilio123*", "sede": "Sede B"},
     )
     assert resp.status_code == 201
     stored = app.state.store.get("emilio.c")
     assert stored is not None
-    assert stored["password_hash"] != "ClaveEmilio123"
+    assert stored["password_hash"] != "ClaveEmilio123*"
     assert stored["password_hash"].startswith("$2b$")
 
 
@@ -38,7 +38,7 @@ def test_login_and_validate(client):
     test_client, _, _ = client
     login_resp = test_client.post(
         "/auth/login",
-        json={"username": "admin", "password": "AdminPrueba123"},
+        json={"username": "admin", "password": "AdminPrueba123*"},
     )
     assert login_resp.status_code == 200
     token = login_resp.json()["access_token"]
@@ -56,8 +56,8 @@ def test_login_and_validate(client):
 @pytest.mark.parametrize(
     "creds",
     [
-        {"username": "admin", "password": "Incorrecta123"},
-        {"username": "noexiste", "password": "AdminPrueba123"},
+        {"username": "admin", "password": "Incorrecta123*"},
+        {"username": "noexiste", "password": "AdminPrueba123*"},
     ],
 )
 def test_invalid_credentials(client, creds):
@@ -68,7 +68,7 @@ def test_invalid_credentials(client, creds):
 
 def test_duplicate_user(client):
     test_client, _, _ = client
-    payload = {"username": "camila.v", "password": "ClaveCamila123"}
+    payload = {"username": "camila.v", "password": "ClaveCamila123*"}
     assert test_client.post("/auth/register", json=payload).status_code == 201
     assert test_client.post("/auth/register", json=payload).status_code == 409
 
@@ -76,24 +76,28 @@ def test_duplicate_user(client):
 @pytest.mark.parametrize(
     "body",
     [
-        {"username": "ab", "password": "ClaveValida123"},
+        {"username": "ab", "password": "ClaveValida123*"},
         {"username": "usuario_valido", "password": "123"},
-        {"username": "user con espacios", "password": "ClaveValida123"},
+        {"username": "user con espacios", "password": "ClaveValida123*"},
         {"username": "", "password": ""},
+        {"username": "usuario_valido", "password": "ClaveSinSimbolo123"},
+        {"username": "usuario_valido", "password": "clavesinmayus123*"},
+        {"username": "usuario_valido", "password": "ClaveSinNumero*"},
     ],
 )
 def test_input_validation_does_not_echo_password(client, body):
     test_client, _, _ = client
     resp = test_client.post("/auth/register", json=body)
     assert resp.status_code == 422
-    assert "ClaveValida123" not in resp.text
+    if body["password"]:
+        assert body["password"] not in resp.text
 
 
 def test_public_cannot_create_admin(client):
     test_client, _, _ = client
     resp = test_client.post(
         "/auth/register",
-        json={"username": "atacante", "password": "ClaveAtacante123", "role": "admin"},
+        json={"username": "atacante", "password": "ClaveAtacante123*", "role": "admin"},
     )
     assert resp.status_code == 201
     assert resp.json()["role"] == "user"
@@ -101,13 +105,13 @@ def test_public_cannot_create_admin(client):
 
 def test_rbac_user_list(client):
     test_client, _, _ = client
-    test_client.post("/auth/register", json={"username": "emilio.c", "password": "ClaveEmilio123"})
+    test_client.post("/auth/register", json={"username": "emilio.c", "password": "ClaveEmilio123*"})
 
     user_token = test_client.post(
-        "/auth/login", json={"username": "emilio.c", "password": "ClaveEmilio123"}
+        "/auth/login", json={"username": "emilio.c", "password": "ClaveEmilio123*"}
     ).json()["access_token"]
     admin_token = test_client.post(
-        "/auth/login", json={"username": "admin", "password": "AdminPrueba123"}
+        "/auth/login", json={"username": "admin", "password": "AdminPrueba123*"}
     ).json()["access_token"]
 
     assert (
@@ -139,12 +143,12 @@ def test_expired_and_forged_tokens(client):
 
 def test_deactivation_revokes_access(client):
     test_client, _, _ = client
-    test_client.post("/auth/register", json={"username": "emilio.c", "password": "ClaveEmilio123"})
+    test_client.post("/auth/register", json={"username": "emilio.c", "password": "ClaveEmilio123*"})
     user_token = test_client.post(
-        "/auth/login", json={"username": "emilio.c", "password": "ClaveEmilio123"}
+        "/auth/login", json={"username": "emilio.c", "password": "ClaveEmilio123*"}
     ).json()["access_token"]
     admin_token = test_client.post(
-        "/auth/login", json={"username": "admin", "password": "AdminPrueba123"}
+        "/auth/login", json={"username": "admin", "password": "AdminPrueba123*"}
     ).json()["access_token"]
 
     patch_resp = test_client.patch(
@@ -162,7 +166,7 @@ def test_deactivation_revokes_access(client):
 def test_admin_cannot_demote_self(client):
     test_client, _, _ = client
     admin_token = test_client.post(
-        "/auth/login", json={"username": "admin", "password": "AdminPrueba123"}
+        "/auth/login", json={"username": "admin", "password": "AdminPrueba123*"}
     ).json()["access_token"]
     resp = test_client.patch(
         "/auth/users/admin",

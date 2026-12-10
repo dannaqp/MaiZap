@@ -270,8 +270,24 @@ func mapFastAPIError(resp *http.Response) error {
 	var errBody fastAPIErrorDetail
 	_ = json.NewDecoder(resp.Body).Decode(&errBody)
 	msg := fmt.Sprintf("rechazado por servicio de autenticación (HTTP %d)", resp.StatusCode)
-	if s, ok := errBody.Detail.(string); ok && strings.TrimSpace(s) != "" {
-		msg = s
+	switch d := errBody.Detail.(type) {
+	case string:
+		if strings.TrimSpace(d) != "" {
+			msg = d
+		}
+	case []any:
+		var parts []string
+		for _, item := range d {
+			if m, ok := item.(map[string]any); ok {
+				if rawMsg, ok := m["msg"].(string); ok {
+					clean := strings.TrimPrefix(rawMsg, "Value error, ")
+					parts = append(parts, clean)
+				}
+			}
+		}
+		if len(parts) > 0 {
+			msg = strings.Join(parts, "; ")
+		}
 	}
 	switch resp.StatusCode {
 	case http.StatusUnauthorized:
