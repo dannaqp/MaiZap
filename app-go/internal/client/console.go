@@ -115,7 +115,11 @@ func (c *Console) register() error {
 	if err != nil {
 		return err
 	}
-	email, err := c.askRequired("Correo corporativo (@maizap.com)")
+	email, err := c.askRequired("Correo corporativo (@maizap.local o @maizap.com)")
+	if err != nil {
+		return err
+	}
+	password, err := c.askRequired("Contraseña (mínimo 8 caracteres)")
 	if err != nil {
 		return err
 	}
@@ -127,7 +131,13 @@ func (c *Console) register() error {
 	if err != nil {
 		return err
 	}
-	user, err := c.api.Register(protocol.RegisterRequest{Name: name, Email: email, Site: site, Area: area})
+	user, err := c.api.Register(protocol.RegisterRequest{
+		Name:     name,
+		Email:    email,
+		Password: password,
+		Site:     site,
+		Area:     area,
+	})
 	if err != nil {
 		return err
 	}
@@ -136,11 +146,15 @@ func (c *Console) register() error {
 }
 
 func (c *Console) login() error {
-	email, err := c.askRequired("Correo corporativo")
+	email, err := c.askRequired("Correo corporativo o usuario")
 	if err != nil {
 		return err
 	}
-	resp, err := c.api.Login(email)
+	password, err := c.askRequired("Contraseña")
+	if err != nil {
+		return err
+	}
+	resp, err := c.api.Login(email, password)
 	if err != nil {
 		return err
 	}
@@ -268,7 +282,7 @@ func (c *Console) directory() error {
 		if !u.Active {
 			state = "desactivado"
 		}
-		if u.Role == "administrador" {
+		if u.Role == "administrador" || u.Role == "admin" {
 			state += " (admin)"
 		}
 		c.printf("%-9s %-26s %-28s %-5s %-16s %s\n", u.ID, truncate(u.Name, 26), truncate(u.Email, 28), u.Site, truncate(u.Area, 16), state)

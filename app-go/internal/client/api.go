@@ -77,9 +77,9 @@ func (c *APIClient) Register(req protocol.RegisterRequest) (protocol.UserDTO, er
 	return out, err
 }
 
-func (c *APIClient) Login(email string) (protocol.LoginResponse, error) {
+func (c *APIClient) Login(email, password string) (protocol.LoginResponse, error) {
 	var out protocol.LoginResponse
-	if err := c.do(http.MethodPost, protocol.APIPrefix+"/sessions", protocol.LoginRequest{Email: email}, &out); err != nil {
+	if err := c.do(http.MethodPost, protocol.APIPrefix+"/sessions", protocol.LoginRequest{Email: email, Password: password}, &out); err != nil {
 		return out, err
 	}
 	c.token = out.Token

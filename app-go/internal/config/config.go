@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -11,20 +12,22 @@ import (
 )
 
 const (
-	DefaultHost       = "127.0.0.1"
-	DefaultPort       = 8080
-	DefaultDataFile   = "data/maizap.json"
-	DefaultSeedFile   = "data/seed.json"
-	DefaultSessionTTL = 30 * time.Minute
-	DefaultTimeout    = 5 * time.Second
+	DefaultHost           = "127.0.0.1"
+	DefaultPort           = 8080
+	DefaultDataFile       = "data/maizap.json"
+	DefaultSeedFile       = "data/seed.json"
+	DefaultSessionTTL     = 30 * time.Minute
+	DefaultTimeout        = 5 * time.Second
+	DefaultAuthServiceURL = "http://127.0.0.1:8000"
 )
 
 type ServerConfig struct {
-	Host       string
-	Port       int
-	DataFile   string
-	SeedFile   string
-	SessionTTL time.Duration
+	Host           string
+	Port           int
+	DataFile       string
+	SeedFile       string
+	SessionTTL     time.Duration
+	AuthServiceURL string
 }
 
 type ClientConfig struct {
@@ -43,6 +46,7 @@ func LoadServerConfig(args []string) (ServerConfig, error) {
 	fs.StringVar(&cfg.DataFile, "data", envString("MAIZAP_DATA", DefaultDataFile), "archivo JSON donde se guardan los datos")
 	fs.StringVar(&cfg.SeedFile, "seed", envString("MAIZAP_SEED", DefaultSeedFile), "archivo JSON con datos iniciales de prueba")
 	fs.DurationVar(&cfg.SessionTTL, "session-ttl", ttl, "tiempo de inactividad antes de expirar una sesión")
+	fs.StringVar(&cfg.AuthServiceURL, "auth-url", envString("AUTH_SERVICE_URL", DefaultAuthServiceURL), "URL base del microservicio FastAPI de autenticación")
 	if err := fs.Parse(args); err != nil {
 		return cfg, err
 	}
@@ -61,6 +65,11 @@ func LoadServerConfig(args []string) (ServerConfig, error) {
 	if cfg.SessionTTL < time.Minute {
 		return cfg, fmt.Errorf("la duración de sesión debe ser de al menos 1m (recibido %s)", cfg.SessionTTL)
 	}
+	parsedURL, err := url.ParseRequestURI(strings.TrimSpace(cfg.AuthServiceURL))
+	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
+		return cfg, fmt.Errorf("la URL del servicio de autenticación %q no es válida", cfg.AuthServiceURL)
+	}
+	cfg.AuthServiceURL = strings.TrimRight(strings.TrimSpace(cfg.AuthServiceURL), "/")
 	return cfg, nil
 }
 

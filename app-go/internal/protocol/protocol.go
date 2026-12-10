@@ -19,15 +19,23 @@ type ErrorBody struct {
 	Details []string `json:"details,omitempty"`
 }
 
+type HealthResponse struct {
+	Service string    `json:"service"`
+	Status  string    `json:"status"`
+	Time    time.Time `json:"time"`
+}
+
 type RegisterRequest struct {
-	Name  string `json:"name"`
-	Email string `json:"email"`
-	Site  string `json:"site"`
-	Area  string `json:"area"`
+	Name     string `json:"name"`
+	Email    string `json:"email"`
+	Password string `json:"password"`
+	Site     string `json:"site"`
+	Area     string `json:"area"`
 }
 
 type LoginRequest struct {
-	Email string `json:"email"`
+	Email    string `json:"email"`
+	Password string `json:"password"`
 }
 
 type LoginResponse struct {
@@ -78,10 +86,4 @@ type MailboxResponse struct {
 	Total    int              `json:"total"`
 	Unread   int              `json:"unread"`
 	Messages []MessageSummary `json:"messages"`
-}
-
-type HealthResponse struct {
-	Service string    `json:"service"`
-	Status  string    `json:"status"`
-	Time    time.Time `json:"time"`
 }

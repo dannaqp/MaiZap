@@ -12,7 +12,9 @@ import (
 )
 
 type Authenticator interface {
+	RegisterRemote(name, email, password, site string) error
 	Authenticate(email string) (*models.Session, *models.User, error)
+	AuthenticateWithPassword(email, password string) (*models.Session, *models.User, error)
 	Validate(token string) (*models.Session, error)
 	Revoke(token string) error
 }
@@ -35,6 +37,14 @@ func NewLocalAuthenticator(users *UserService, ttl time.Duration, now func() tim
 		now:      now,
 		sessions: make(map[string]*models.Session),
 	}
+}
+
+func (a *LocalAuthenticator) RegisterRemote(_, _, _, _ string) error {
+	return nil
+}
+
+func (a *LocalAuthenticator) AuthenticateWithPassword(email, _ string) (*models.Session, *models.User, error) {
+	return a.Authenticate(email)
 }
 
 func (a *LocalAuthenticator) Authenticate(email string) (*models.Session, *models.User, error) {

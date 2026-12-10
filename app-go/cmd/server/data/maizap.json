@@ -1,0 +1,18 @@
+{
+  "next_user_seq": 1,
+  "next_message_seq": 0,
+  "users": [
+    {
+      "id": "USR-0001",
+      "name": "dana",
+      "email": "aeiu@maizap.com",
+      "site": "A",
+      "area": "bdw",
+      "role": "usuario",
+      "active": true,
+      "created_at": "2026-11-22T23:29:03.9560965-05:00"
+    }
+  ],
+  "messages": [],
+  "entries": []
+}

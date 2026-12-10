@@ -48,7 +48,7 @@ func run(args []string) error {
 
 	users := services.NewUserService(store, time.Now)
 	mail := services.NewMailService(store, users, time.Now)
-	auth := services.NewLocalAuthenticator(users, cfg.SessionTTL, time.Now)
+	auth := services.NewFastAPIAuthenticator(cfg.AuthServiceURL, users, time.Now)
 	api := handlers.NewAPI(users, mail, auth)
 
 	listener, err := net.Listen("tcp", cfg.Address())
@@ -65,7 +65,7 @@ func run(args []string) error {
 	}
 
 	log.Printf("MaiZap servidor escuchando en http://%s", cfg.Address())
-	log.Printf("Datos: %s | Sesiones expiran tras %s de inactividad", store.Path(), cfg.SessionTTL)
+	log.Printf("Auth Service (FastAPI): %s | Datos: %s", cfg.AuthServiceURL, store.Path())
 
 	serveErr := make(chan error, 1)
 	go func() {

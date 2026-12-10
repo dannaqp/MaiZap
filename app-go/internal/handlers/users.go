@@ -14,6 +14,10 @@ func (a *API) register(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if err := a.auth.RegisterRemote(req.Name, req.Email, req.Password, req.Site); err != nil {
+		writeError(w, err)
+		return
+	}
 	user, err := a.users.Register(services.RegisterInput{
 		Name:  req.Name,
 		Email: req.Email,
@@ -33,7 +37,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	session, user, err := a.auth.Authenticate(req.Email)
+	session, user, err := a.auth.AuthenticateWithPassword(req.Email, req.Password)
 	if err != nil {
 		writeError(w, err)
 		return
