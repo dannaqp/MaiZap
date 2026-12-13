@@ -37,6 +37,7 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     username: str = Field(..., min_length=1, max_length=120)
     password: str = Field(..., min_length=1, max_length=128)
+    totp_code: Optional[str] = Field(default=None, max_length=10)
 
 
 class UserResponse(BaseModel):
@@ -46,6 +47,7 @@ class UserResponse(BaseModel):
     role: RoleType
     sede: str
     active: bool
+    totp_enabled: bool = False
 
 
 class TokenResponse(BaseModel):
@@ -65,3 +67,9 @@ class ValidateResponse(BaseModel):
 class UpdateUserRequest(BaseModel):
     role: Optional[RoleType] = None
     active: Optional[bool] = None
+
+
+class TOTPSetupResponse(BaseModel):
+    username: str
+    secret: str
+    provisioning_uri: str

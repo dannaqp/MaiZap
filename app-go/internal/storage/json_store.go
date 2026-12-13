@@ -1,17 +1,29 @@
 package storage
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 
 	"maizap/internal/apperr"
 	"maizap/internal/models"
+)
+
+const (
+	encPrefix     = "enc:v1:"
+	defaultEncKey = "maizap-aes256-default-dev-key-2026"
 )
 
 type entryKey struct {
@@ -22,6 +34,7 @@ type entryKey struct {
 type JSONStore struct {
 	mu         sync.RWMutex
 	path       string
+	cipherKey  []byte
 	userSeq    int
 	messageSeq int
 	users      map[string]UserRecord
@@ -30,8 +43,65 @@ type JSONStore struct {
 	entries    map[entryKey]EntryRecord
 }
 
+func resolveAES256Key() []byte {
+	raw := strings.TrimSpace(os.Getenv("MAIZAP_ENCRYPTION_KEY"))
+	if raw == "" {
+		raw = defaultEncKey
+	}
+	sum := sha256.Sum256([]byte(raw))
+	return sum[:]
+}
+
+func encryptBodyAES256(key []byte, plaintext string) (string, error) {
+	if strings.HasPrefix(plaintext, encPrefix) {
+		return plaintext, nil
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return "", err
+	}
+	sealed := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
+	return encPrefix + base64.StdEncoding.EncodeToString(sealed), nil
+}
+
+func decryptBodyAES256(key []byte, stored string) (string, error) {
+	if !strings.HasPrefix(stored, encPrefix) {
+		return stored, nil
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(stored, encPrefix))
+	if err != nil {
+		return "", err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	ns := gcm.NonceSize()
+	if len(raw) < ns {
+		return "", errors.New("ciphertext demasiado corto")
+	}
+	plain, err := gcm.Open(nil, raw[:ns], raw[ns:], nil)
+	if err != nil {
+		return "", err
+	}
+	return string(plain), nil
+}
+
 func NewMemoryStore() *JSONStore {
 	return &JSONStore{
+		cipherKey:  resolveAES256Key(),
 		users:      make(map[string]UserRecord),
 		emailIndex: make(map[string]string),
 		messages:   make(map[string]MessageRecord),
@@ -94,6 +164,11 @@ func (s *JSONStore) load(data []byte, source string) error {
 		s.emailIndex[r.Email] = r.ID
 	}
 	for _, r := range snap.Messages {
+		plainBody, err := decryptBodyAES256(s.cipherKey, r.Body)
+		if err != nil {
+			return apperr.Wrap(apperr.Storage, fmt.Sprintf("no se pudo descifrar el mensaje %q en %s", r.ID, source), err)
+		}
+		r.Body = plainBody
 		if _, err := r.toModel(); err != nil {
 			return apperr.Wrap(apperr.Storage, fmt.Sprintf("mensaje %q inválido en %s", r.ID, source), err)
 		}
@@ -128,6 +203,11 @@ func (s *JSONStore) persistLocked() error {
 		snap.Users = append(snap.Users, r)
 	}
 	for _, r := range s.messages {
+		encBody, err := encryptBodyAES256(s.cipherKey, r.Body)
+		if err != nil {
+			return apperr.Wrap(apperr.Storage, "no se pudo cifrar el mensaje en reposo", err)
+		}
+		r.Body = encBody
 		snap.Messages = append(snap.Messages, r)
 	}
 	for _, r := range s.entries {

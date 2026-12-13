@@ -7,13 +7,20 @@ from app.config import Settings
 from app.models import (
     LoginRequest,
     RegisterRequest,
+    TOTPSetupResponse,
     TokenResponse,
     UpdateUserRequest,
     UserResponse,
     ValidateResponse,
 )
-from app.security import create_access_token, decode_access_token, verify_password
-from app.storage import UserStore
+from app.security import (
+    create_access_token,
+    decode_access_token,
+    generate_totp_secret,
+    verify_password_constant_time,
+    verify_totp,
+)
+from app.storage import LOCKOUT_MINUTES, UserStore
 
 router = APIRouter(prefix="/auth", tags=["Autenticación"])
 
@@ -34,6 +41,7 @@ def _to_user_response(user: dict) -> UserResponse:
         role=user["role"],
         sede=user["sede"],
         active=user["active"],
+        totp_enabled=bool(user.get("totp_secret")),
     )
 
 
@@ -81,7 +89,6 @@ def require_admin(current_user: dict = Depends(get_current_user)) -> dict:
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 def register(payload: RegisterRequest, store: UserStore = Depends(get_store)):
-    # Registro público siempre asigna rol 'user' (prevención de escalada de privilegios)
     try:
         user = store.create(
             username=payload.username,
@@ -103,16 +110,41 @@ def login(
     settings: Settings = Depends(get_app_settings),
 ):
     user = store.get(payload.username)
-    if not user or not verify_password(payload.password, user["password_hash"]):
+    if user and store.is_locked(user):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Cuenta bloqueada temporalmente por múltiples intentos fallidos ({LOCKOUT_MINUTES} min)",
+        )
+
+    pwd_hash = user["password_hash"] if user else None
+    if not verify_password_constant_time(payload.password, pwd_hash) or not user:
+        if user:
+            attempts = store.record_failed_attempt(user["username"])
+            if attempts >= 10:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=f"Cuenta bloqueada temporalmente por múltiples intentos fallidos ({LOCKOUT_MINUTES} min)",
+                )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Credenciales inválidas",
         )
+
     if not user["active"]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Cuenta desactivada",
         )
+
+    if user.get("totp_secret"):
+        if not payload.totp_code or not verify_totp(user["totp_secret"], payload.totp_code):
+            store.record_failed_attempt(user["username"])
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Código TOTP de segundo factor requerido o inválido",
+            )
+
+    store.reset_failed_attempts(user["username"])
 
     token = create_access_token(
         subject=user["username"],
@@ -125,6 +157,21 @@ def login(
         access_token=token,
         expires_in=settings.token_ttl_minutes * 60,
         user=_to_user_response(user),
+    )
+
+
+@router.post("/2fa/enable", response_model=TOTPSetupResponse)
+def enable_totp(
+    current_user: dict = Depends(get_current_user),
+    store: UserStore = Depends(get_store),
+):
+    secret = generate_totp_secret()
+    store.set_totp_secret(current_user["username"], secret)
+    uri = f"otpauth://totp/MaiZap:{current_user['username']}?secret={secret}&issuer=MaiZap"
+    return TOTPSetupResponse(
+        username=current_user["username"],
+        secret=secret,
+        provisioning_uri=uri,
     )
 
 

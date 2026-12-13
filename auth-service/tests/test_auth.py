@@ -174,3 +174,47 @@ def test_admin_cannot_demote_self(client):
         headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert resp.status_code == 400
+
+
+def test_brute_force_lockout_after_10_attempts(client):
+    test_client, _, _ = client
+    test_client.post("/auth/register", json={"username": "victima", "password": "ClaveVictima123*"})
+
+    for _ in range(9):
+        r = test_client.post("/auth/login", json={"username": "victima", "password": "Incorrecta123*"})
+        assert r.status_code == 401
+
+    locked_resp = test_client.post(
+        "/auth/login", json={"username": "victima", "password": "Incorrecta123*"}
+    )
+    assert locked_resp.status_code == 429
+
+    blocked_valid = test_client.post(
+        "/auth/login", json={"username": "victima", "password": "ClaveVictima123*"}
+    )
+    assert blocked_valid.status_code == 429
+
+
+def test_totp_two_factor_flow(client):
+    test_client, _, _ = client
+    test_client.post("/auth/register", json={"username": "seguro.u", "password": "ClaveSegura123*"})
+    tok = test_client.post(
+        "/auth/login", json={"username": "seguro.u", "password": "ClaveSegura123*"}
+    ).json()["access_token"]
+
+    setup = test_client.post("/auth/2fa/enable", headers={"Authorization": f"Bearer {tok}"})
+    assert setup.status_code == 200
+    secret = setup.json()["secret"]
+
+    no_code = test_client.post(
+        "/auth/login", json={"username": "seguro.u", "password": "ClaveSegura123*"}
+    )
+    assert no_code.status_code == 401
+
+    code = security.compute_totp(secret)
+    ok = test_client.post(
+        "/auth/login",
+        json={"username": "seguro.u", "password": "ClaveSegura123*", "totp_code": code},
+    )
+    assert ok.status_code == 200
+    assert "access_token" in ok.json()
