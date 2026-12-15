@@ -1,19 +1,20 @@
+import pyotp
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import Settings
+from app.config import AuthConfig
 from app.main import create_app
 from app import security
 
 
-@pytest.fixture()
+@pytest.fixture
 def client(tmp_path):
-    cfg = Settings(
-        secret_key="clave-solo-para-pruebas-de-32-bytes-o-mas",
-        db_path=str(tmp_path / "auth.db"),
-        token_ttl_minutes=30,
+    cfg = AuthConfig(
         host="127.0.0.1",
         port=8000,
+        secret_key="test-secret-key-at-least-32-chars-long!!",
+        token_ttl_minutes=30,
+        db_path=str(tmp_path / "maizap.json"),
         admin_user="admin",
         admin_password="AdminPrueba123*",
     )

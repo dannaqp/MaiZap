@@ -1,5 +1,5 @@
+import json
 import os
-import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -11,72 +11,63 @@ LOCKOUT_MINUTES = 30
 
 
 class UserStore:
-    """Almacenamiento SQLite concurrente para usuarios, bloqueo por fuerza bruta y 2FA."""
+    """Almacenamiento JSON unificado en app-go/data/maizap.json sin SQL."""
 
-    def __init__(self, db_path: str) -> None:
-        self.db_path = db_path
+    def __init__(self, json_path: str) -> None:
+        self.json_path = json_path
         self._lock = threading.RLock()
-        directory = os.path.dirname(db_path)
+        directory = os.path.dirname(json_path)
         if directory:
             os.makedirs(directory, exist_ok=True)
-        self._init_db()
+        self._init_store()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        return conn
+    def _read_doc(self) -> Dict[str, Any]:
+        if not os.path.exists(self.json_path):
+            return {
+                "next_user_seq": 0,
+                "next_message_seq": 0,
+                "users": [],
+                "messages": [],
+                "entries": [],
+                "auth_users": {},
+            }
+        with open(self.json_path, "r", encoding="utf-8") as fh:
+            doc = json.load(fh)
+        if not isinstance(doc, dict):
+            doc = {}
+        doc.setdefault("next_user_seq", 0)
+        doc.setdefault("next_message_seq", 0)
+        doc.setdefault("users", [])
+        doc.setdefault("messages", [])
+        doc.setdefault("entries", [])
+        doc.setdefault("auth_users", {})
+        return doc
 
-    def _init_db(self) -> None:
-        with self._lock, self._connect() as conn:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS users (
-                    username TEXT PRIMARY KEY,
-                    email TEXT NOT NULL,
-                    full_name TEXT NOT NULL,
-                    password_hash TEXT NOT NULL,
-                    role TEXT NOT NULL DEFAULT 'user',
-                    sede TEXT NOT NULL DEFAULT 'Sede A',
-                    active INTEGER NOT NULL DEFAULT 1,
-                    failed_attempts INTEGER NOT NULL DEFAULT 0,
-                    locked_until TEXT DEFAULT NULL,
-                    totp_secret TEXT DEFAULT NULL
-                )
-                """
-            )
-            cols = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
-            if "failed_attempts" not in cols:
-                conn.execute("ALTER TABLE users ADD COLUMN failed_attempts INTEGER NOT NULL DEFAULT 0")
-            if "locked_until" not in cols:
-                conn.execute("ALTER TABLE users ADD COLUMN locked_until TEXT DEFAULT NULL")
-            if "totp_secret" not in cols:
-                conn.execute("ALTER TABLE users ADD COLUMN totp_secret TEXT DEFAULT NULL")
-            conn.commit()
+    def _write_doc(self, doc: Dict[str, Any]) -> None:
+        directory = os.path.dirname(self.json_path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        tmp_path = f"{self.json_path}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, indent=2, ensure_ascii=False)
+        os.replace(tmp_path, self.json_path)
 
-    def _row_to_dict(self, row: Optional[sqlite3.Row]) -> Optional[Dict[str, Any]]:
-        if row is None:
-            return None
-        return {
-            "username": row["username"],
-            "email": row["email"],
-            "full_name": row["full_name"],
-            "password_hash": row["password_hash"],
-            "role": row["role"],
-            "sede": row["sede"],
-            "active": bool(row["active"]),
-            "failed_attempts": int(row["failed_attempts"] or 0),
-            "locked_until": row["locked_until"],
-            "totp_secret": row["totp_secret"],
-        }
+    def _init_store(self) -> None:
+        with self._lock:
+            doc = self._read_doc()
+            if not os.path.exists(self.json_path):
+                self._write_doc(doc)
 
     def get(self, username: str) -> Optional[Dict[str, Any]]:
         target = username.strip().lower()
-        with self._lock, self._connect() as conn:
-            cur = conn.execute(
-                "SELECT * FROM users WHERE username = ? OR email = ?",
-                (target, target),
-            )
-            return self._row_to_dict(cur.fetchone())
+        with self._lock:
+            auth_users = self._read_doc().get("auth_users", {})
+            if target in auth_users:
+                return dict(auth_users[target])
+            for record in auth_users.values():
+                if record.get("email", "").strip().lower() == target:
+                    return dict(record)
+            return None
 
     def create(
         self,
@@ -92,20 +83,27 @@ class UserStore:
         clean_name = (full_name or clean_user).strip()
         pwd_hash = hash_password(password)
 
-        with self._lock, self._connect() as conn:
-            cur = conn.execute("SELECT 1 FROM users WHERE username = ?", (clean_user,))
-            if cur.fetchone():
+        with self._lock:
+            doc = self._read_doc()
+            auth_users = doc["auth_users"]
+            if clean_user in auth_users:
                 raise ValueError("El usuario ya existe")
 
-            conn.execute(
-                """
-                INSERT INTO users (username, email, full_name, password_hash, role, sede, active)
-                VALUES (?, ?, ?, ?, ?, ?, 1)
-                """,
-                (clean_user, clean_email, clean_name, pwd_hash, role, sede),
-            )
-            conn.commit()
-        return self.get(clean_user)  # type: ignore[return-value]
+            record: Dict[str, Any] = {
+                "username": clean_user,
+                "email": clean_email,
+                "full_name": clean_name,
+                "password_hash": pwd_hash,
+                "role": role,
+                "sede": sede,
+                "active": True,
+                "failed_attempts": 0,
+                "locked_until": None,
+                "totp_secret": None,
+            }
+            auth_users[clean_user] = record
+            self._write_doc(doc)
+            return dict(record)
 
     def is_locked(self, user: Dict[str, Any]) -> bool:
         raw_until = user.get("locked_until")
@@ -119,47 +117,50 @@ class UserStore:
 
     def record_failed_attempt(self, username: str) -> int:
         target = username.strip().lower()
-        with self._lock, self._connect() as conn:
-            existing = self.get(target)
+        with self._lock:
+            doc = self._read_doc()
+            auth_users = doc["auth_users"]
+            existing = auth_users.get(target)
+            if not existing:
+                for u in auth_users.values():
+                    if u.get("email", "").strip().lower() == target:
+                        existing = u
+                        break
             if not existing:
                 return 0
-            attempts = existing["failed_attempts"] + 1
-            locked_until = None
+            attempts = int(existing.get("failed_attempts") or 0) + 1
+            existing["failed_attempts"] = attempts
             if attempts >= MAX_FAILED_ATTEMPTS:
-                locked_until = (datetime.now(timezone.utc) + timedelta(minutes=LOCKOUT_MINUTES)).isoformat()
-            conn.execute(
-                "UPDATE users SET failed_attempts = ?, locked_until = ? WHERE username = ?",
-                (attempts, locked_until, existing["username"]),
-            )
-            conn.commit()
+                existing["locked_until"] = (
+                    datetime.now(timezone.utc) + timedelta(minutes=LOCKOUT_MINUTES)
+                ).isoformat()
+            auth_users[existing["username"]] = existing
+            self._write_doc(doc)
             return attempts
 
     def reset_failed_attempts(self, username: str) -> None:
         target = username.strip().lower()
-        with self._lock, self._connect() as conn:
-            conn.execute(
-                "UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE username = ?",
-                (target,),
-            )
-            conn.commit()
+        with self._lock:
+            doc = self._read_doc()
+            if target in doc["auth_users"]:
+                doc["auth_users"][target]["failed_attempts"] = 0
+                doc["auth_users"][target]["locked_until"] = None
+                self._write_doc(doc)
 
     def set_totp_secret(self, username: str, secret: Optional[str]) -> Optional[Dict[str, Any]]:
         target = username.strip().lower()
-        with self._lock, self._connect() as conn:
-            existing = self.get(target)
-            if not existing:
+        with self._lock:
+            doc = self._read_doc()
+            if target not in doc["auth_users"]:
                 return None
-            conn.execute(
-                "UPDATE users SET totp_secret = ? WHERE username = ?",
-                (secret, existing["username"]),
-            )
-            conn.commit()
-        return self.get(target)
+            doc["auth_users"][target]["totp_secret"] = secret
+            self._write_doc(doc)
+            return dict(doc["auth_users"][target])
 
     def list_all(self) -> List[Dict[str, Any]]:
-        with self._lock, self._connect() as conn:
-            cur = conn.execute("SELECT * FROM users ORDER BY username ASC")
-            return [self._row_to_dict(r) for r in cur.fetchall() if r is not None]
+        with self._lock:
+            auth_users = self._read_doc()["auth_users"]
+            return [dict(auth_users[k]) for k in sorted(auth_users.keys())]
 
     def update(
         self,
@@ -168,15 +169,13 @@ class UserStore:
         active: Optional[bool] = None,
     ) -> Optional[Dict[str, Any]]:
         target = username.strip().lower()
-        with self._lock, self._connect() as conn:
-            existing = self.get(target)
-            if not existing:
+        with self._lock:
+            doc = self._read_doc()
+            if target not in doc["auth_users"]:
                 return None
-            new_role = role if role is not None else existing["role"]
-            new_active = 1 if (active if active is not None else existing["active"]) else 0
-            conn.execute(
-                "UPDATE users SET role = ?, active = ? WHERE username = ?",
-                (new_role, new_active, target),
-            )
-            conn.commit()
-        return self.get(target)
+            if role is not None:
+                doc["auth_users"][target]["role"] = role
+            if active is not None:
+                doc["auth_users"][target]["active"] = bool(active)
+            self._write_doc(doc)
+            return dict(doc["auth_users"][target])
