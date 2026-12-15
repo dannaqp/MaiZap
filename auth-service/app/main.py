@@ -12,11 +12,16 @@ def bootstrap_admin(store: UserStore, settings: Settings) -> None:
         return
     if store.get(settings.admin_user):
         return
+    admin_email = (
+        settings.admin_user
+        if "@" in settings.admin_user
+        else f"{settings.admin_user}@maizap.com"
+    )
     store.create(
         username=settings.admin_user,
         password=settings.admin_password,
-        email=f"{settings.admin_user}@maizap.local",
-        full_name="Administrador MaiZap",
+        email=admin_email,
+        full_name="Administrador TI",
         role="admin",
         sede="Sede A",
     )
