@@ -95,7 +95,7 @@ python --version
 ## Instalación
 
 ```bash
-git clone [https://github.com/dannaqp/MaiZap.git](https://github.com/dannaqp/MaiZap.git)
+git clone https://github.com/dannaqp/MaiZap.git
 cd MaiZap
 ```
 
@@ -147,7 +147,7 @@ La documentación interactiva Swagger queda disponible localmente en `http://127
 
 ```bash
 cd MaiZap/app-go
-go run ./cmd/server -host 0.0.0.0 -port 8080 -auth-url [http://127.0.0.1:8000](http://127.0.0.1:8000)
+go run ./cmd/server -host 0.0.0.0 -port 8080 -auth-url http://127.0.0.1:8000
 ```
 
 **Abrir el puerto `8080` en el firewall del servidor**
