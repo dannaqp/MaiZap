@@ -41,6 +41,7 @@ type JSONStore struct {
 	emailIndex map[string]string
 	messages   map[string]MessageRecord
 	entries    map[entryKey]EntryRecord
+	authUsers  map[string]any
 }
 
 func resolveAES256Key() []byte {
@@ -183,6 +184,9 @@ func (s *JSONStore) load(data []byte, source string) error {
 		}
 		s.entries[entryKey{r.Owner, r.MessageID}] = r
 	}
+	if len(snap.AuthUsers) > 0 {
+		s.authUsers = snap.AuthUsers
+	}
 	s.userSeq = max(snap.NextUserSeq, len(s.users))
 	s.messageSeq = max(snap.NextMessageSeq, len(s.messages))
 	return nil
@@ -192,12 +196,27 @@ func (s *JSONStore) persistLocked() error {
 	if s.path == "" {
 		return nil
 	}
+
+	var existingAuthUsers map[string]any
+	if raw, err := os.ReadFile(s.path); err == nil {
+		var current struct {
+			AuthUsers map[string]any `json:"auth_users"`
+		}
+		if json.Unmarshal(raw, &current) == nil {
+			existingAuthUsers = current.AuthUsers
+		}
+	}
+	if len(existingAuthUsers) == 0 && len(s.authUsers) > 0 {
+		existingAuthUsers = s.authUsers
+	}
+
 	snap := snapshot{
 		NextUserSeq:    s.userSeq,
 		NextMessageSeq: s.messageSeq,
 		Users:          make([]UserRecord, 0, len(s.users)),
 		Messages:       make([]MessageRecord, 0, len(s.messages)),
 		Entries:        make([]EntryRecord, 0, len(s.entries)),
+		AuthUsers:      existingAuthUsers,
 	}
 	for _, r := range s.users {
 		snap.Users = append(snap.Users, r)

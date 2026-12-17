@@ -40,6 +40,7 @@ type snapshot struct {
 	Users          []UserRecord    `json:"users"`
 	Messages       []MessageRecord `json:"messages"`
 	Entries        []EntryRecord   `json:"entries"`
+	AuthUsers      map[string]any  `json:"auth_users,omitempty"`
 }
 
 func userToRecord(u *models.User) UserRecord {
