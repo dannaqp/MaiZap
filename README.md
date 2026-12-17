@@ -12,16 +12,17 @@ El servidor de correo (`app-go`), el servicio de autenticación (`auth-service`)
 2. [Funcionalidades implementadas](#funcionalidades-implementadas)
 3. [Requisitos de software y hardware](#requisitos-de-software-y-hardware)
 4. [Instalación](#instalación)
-5. [Iniciar los servicios](#iniciar-los-servicios)
+5. [Iniciar los servicios en la red del laboratorio](#iniciar-los-servicios-en-la-red-del-laboratorio)
 6. [Ejecutar el cliente](#ejecutar-el-cliente)
-7. [Dirección IP, puerto y parámetros configurables](#dirección-ip-puerto-y-parámetros-configurables)
-8. [Datos y archivos de prueba](#datos-y-archivos-de-prueba)
-9. [Guion de demostración](#guion-de-demostración)
-10. [API de los servidores](#api-de-los-servidores)
-11. [Estructura de carpetas](#estructura-de-carpetas)
-12. [Limitaciones conocidas](#limitaciones-conocidas)
-13. [Autores y contribuciones](#autores-y-contribuciones)
-14. [Créditos, licencia y declaración de uso de IA](#créditos-licencia-y-declaración-de-uso-de-ia)
+7. [Opcional: Ejecución local en una sola computadora](#opcional-ejecución-local-en-una-sola-computadora)
+8. [Dirección IP, puerto y parámetros configurables](#dirección-ip-puerto-y-parámetros-configurables)
+9. [Datos y archivos de prueba](#datos-y-archivos-de-prueba)
+10. [Guion de demostración](#guion-de-demostración)
+11. [API de los servidores](#api-de-los-servidores)
+12. [Estructura de carpetas](#estructura-de-carpetas)
+13. [Limitaciones conocidas](#limitaciones-conocidas)
+14. [Autores y contribuciones](#autores-y-contribuciones)
+15. [Créditos, licencia y declaración de uso de IA](#créditos-licencia-y-declaración-de-uso-de-ia)
 
 ---
 
@@ -29,8 +30,8 @@ El servidor de correo (`app-go`), el servicio de autenticación (`auth-service`)
 
 MaiZap reemplaza los canales informales de comunicación entre las dos sedes de la empresa con un canal corporativo propio y trazable:
 
-- **Servicio de autenticación (`auth-service`)**: microservicio REST en Python con FastAPI y SQLite que gestiona el registro de credenciales, hashing con `bcrypt`, emisión de tokens **JWT (HS256)** con expiración configurable, control de acceso basado en roles (**RBAC**) y validación de sesiones.
-- **Servidor de correo (`app-go/cmd/server`)**: recibe las solicitudes, valida los datos, delega la autenticación y verificación de tokens a FastAPI mediante `services.FastAPIAuthenticator`, aplica las reglas de negocio (destinatarios válidos, permisos sobre cada mensaje, eliminación lógica) y guarda la información de buzones en un archivo JSON.
+- **Servicio de autenticación (`auth-service`)**: microservicio REST en Python con FastAPI que gestiona el registro de credenciales, hashing con `bcrypt`, emisión de tokens **JWT (HS256)** con expiración configurable, bloqueo por intentos fallidos, soporte **2FA (`pyotp`)**, control de acceso basado en roles (**RBAC**) y validación de sesiones. Persiste los registros en el bloque `auth_users` del archivo JSON unificado (`app-go/data/maizap.json`).
+- **Servidor de correo (`app-go/cmd/server`)**: recibe las solicitudes, valida los datos, delega la autenticación y verificación de tokens a FastAPI mediante `services.FastAPIAuthenticator`, aplica las reglas de negocio (destinatarios válidos, permisos sobre cada mensaje, eliminación lógica), cifra el cuerpo de los mensajes en reposo (**AES-256-GCM**) y guarda la información de buzones en `app-go/data/maizap.json` preservando el bloque `auth_users`.
 - **Cliente (`app-go/cmd/client`)**: aplicación de consola con menús. Envía solicitudes HTTP al servidor y muestra las respuestas y los errores en lenguaje claro.
 
 ## Funcionalidades implementadas
@@ -62,6 +63,7 @@ MaiZap reemplaza los canales informales de comunicación entre las dos sedes de 
 | Correo o usuario ya registrado | `409` |
 | Credenciales incorrectas, solicitud sin token, con token inválido, revocado o expirado | `401` |
 | Leer o eliminar un mensaje ajeno, desactivar usuarios sin ser administrador o iniciar sesión con una cuenta desactivada | `403` |
+| Bloqueo temporal tras 10 intentos fallidos de inicio de sesión | Bloqueo de 30 minutos (`LOCKOUT_MINUTES = 30`) |
 | Formato no permitido: `Content-Type` distinto de `application/json`, JSON mal formado, campos desconocidos o cuerpo mayor a 64 KB | `400` |
 | Servicio de autenticación apagado o fallo interno | `500` con mensaje claro en el cliente; el detalle queda en el log del servidor |
 | Servidor apagado, IP o puerto incorrectos, o tiempo de espera agotado | El cliente muestra `[Error de conexión] ...` y sigue funcionando |
@@ -73,15 +75,15 @@ El proyecto en Go no usa `panic` para manejar errores. Todas las funciones que p
 
 | Software | Versión |
 |----------|---------|
-| Go | **1.22 o superior** (se usan los patrones de rutas de `net/http` introducidos en 1.22). Probado con **Go 1.24 / 1.27**. |
-| Python | **3.11 o superior** con `venv` y `pip` (para ejecutar `auth-service` con FastAPI, Uvicorn, Pydantic v2, PyJWT y bcrypt). |
+| Go | **1.27.0** (alineado en `app-go/go.mod` y `go.work` en la raíz)[cite: 2, 3]. |
+| Python | **3.11 o superior** (probado con **Python 3.13.5**) con `venv` y `pip` (FastAPI, Uvicorn, Pydantic v2, PyJWT, bcrypt, pyotp, pytest, httpx). |
 | Git | Cualquier versión reciente |
-| Sistema operativo | Linux, macOS o Windows (Git Bash, PowerShell o CMD) |
+| Sistema operativo | Linux (Debian / Arch), macOS o Windows (Git Bash, PowerShell o CMD) |
 
 | Hardware | Mínimo |
 |----------|--------|
 | Equipo | Cualquier computador capaz de ejecutar Go y Python (x86-64 o ARM64), con 512 MB de RAM libres y 100 MB de disco |
-| Red | Para una demostración local basta un solo equipo. Para cliente y servidores en equipos distintos se necesita conectividad IP entre ambos y los puertos `8000` y `8080` habilitados en el firewall |
+| Red | Para una demostración local basta un solo equipo. Para el laboratorio multi-sede se requiere conectividad IP entre sedes (vía hotspot `PI_3S_RED` y OSPF) y el puerto `8080` habilitado en el firewall del servidor |
 
 Para verificar las versiones instaladas:
 
@@ -93,7 +95,7 @@ python --version
 ## Instalación
 
 ```bash
-git clone https://github.com/dannaqp/MaiZap.git
+git clone [https://github.com/dannaqp/MaiZap.git](https://github.com/dannaqp/MaiZap.git)
 cd MaiZap
 ```
 
@@ -101,14 +103,14 @@ cd MaiZap
 
 ```bash
 cd auth-service
-python -m venv .venv
+python3 -m venv .venv
 source .venv/Scripts/activate   # En Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
 python -m pytest -v
 cd ..
 ```
 
-Cree un archivo `auth-service/.env` con las variables de entorno (ver sección de parámetros configurables).
+Cree el archivo `auth-service/.env` con las variables de entorno (ver sección de parámetros configurables).
 
 **2. Compilar y probar el servidor y cliente en Go (`app-go`)**
 
@@ -118,7 +120,7 @@ go build ./...
 go test -v ./...
 ```
 
-Opcionalmente, se pueden compilar los ejecutables:
+Opcionalmente, se pueden compilar los ejecutables antes de conectarse a la red del laboratorio (útil si el hotspot no tiene salida a internet):
 
 ```bash
 go build -o bin/maizap-server ./cmd/server
@@ -127,56 +129,78 @@ go build -o bin/maizap-client ./cmd/client
 
 En Windows se agrega la extensión: `go build -o bin\maizap-server.exe .\cmd\server`.
 
-## Iniciar los servicios
+## Iniciar los servicios en la red del laboratorio
 
-Para el funcionamiento completo se requieren **dos terminales** para los servicios (más una tercera para el cliente).
+En el entorno de red del laboratorio, el **Servidor** corre en `10.10.20.2`. Se requieren **dos terminales** en la máquina servidor:
 
-**Terminal 1 — Iniciar el servicio de autenticación (`auth-service`)**
+**Terminal 1 — `auth-service` (solo local, no requiere firewall)**
 
 ```bash
-cd auth-service
-source .venv/Scripts/activate   # En Linux/macOS: source .venv/bin/activate
+cd MaiZap/auth-service && source .venv/bin/activate
 set -a && source .env && set +a
-uvicorn app.main:app --host "$AUTH_HOST" --port "$AUTH_PORT"
+uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-La documentación interactiva Swagger queda disponible en `http://127.0.0.1:8000/docs`.
+La documentación interactiva Swagger queda disponible localmente en `http://127.0.0.1:8000/docs`.
 
-**Terminal 2 — Iniciar el servidor de correo (`app-go`)**
+**Terminal 2 — Servidor Go (escucha en todas las interfaces)**
 
 ```bash
-cd app-go
-go run ./cmd/server -auth-url http://127.0.0.1:8000
+cd MaiZap/app-go
+go run ./cmd/server -host 0.0.0.0 -port 8080 -auth-url [http://127.0.0.1:8000](http://127.0.0.1:8000)
 ```
 
-Salida esperada:
+**Abrir el puerto `8080` en el firewall del servidor**
 
-```text
-2026/12/10 01:51:29 MaiZap servidor escuchando en http://127.0.0.1:8080
-2026/12/10 01:51:29 Auth Service (FastAPI): http://127.0.0.1:8000 | Datos: data/maizap.json
-```
+El puerto `8000` no hace falta abrirlo porque solo lo consulta el servidor Go en `127.0.0.1`.
 
-El servidor registra cada solicitud (origen, método, ruta, estado y duración) sin guardar el contenido de los mensajes ni contraseñas. Se detiene con `Ctrl+C` y el cierre es ordenado.
+* **Windows (PowerShell como Administrador):**
+  ```powershell
+  New-NetFirewallRule -DisplayName "MaiZap" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow
+  ```
+  *(En Windows, el `ping` solo funciona si el servidor también permite ICMPv4 con `New-NetFirewallRule`).*
 
-Para aceptar clientes de otros equipos de la red, por ejemplo en el laboratorio:
+* **Linux (Arch / Debian):**
+  ```bash
+  # Con ufw
+  sudo ufw allow 8080/tcp
+  sudo ufw reload
 
-```bash
-go run ./cmd/server -host 0.0.0.0 -port 9000 -auth-url http://127.0.0.1:8000
-```
+  # O con nftables
+  sudo nft add rule inet filter input tcp dport 8080 accept
+  ```
+
+### Avisos importantes de red
+
+- **Port-security:** los puertos de usuarios en los switches guardan las 2 primeras MAC que ven. Si cambias de laptop y se queda sin red, ejecuta `clear port-security sticky interface fa0/X` en el switch.
+- **Enlace entre sedes:** el Cliente 2 (Sede B) llega al servidor por el Wi-Fi del hotspot `PI_3S_RED` y OSPF. Antes de probar MaiZap, comprueba en cada Raspberry Pi que el vecino esté en estado **`Full`**:
+  ```bash
+  vtysh -c "show ip ospf neighbor"
+  ```
+- **Auth-service:** el requisito de escuchar en `0.0.0.0` aplica únicamente al servidor Go (puerto `8080`). `auth-service` se queda en `127.0.0.1:8000` porque solo lo consulta el servidor Go.
+- **Cambio de IP del servidor:** si usas otra IP de servidor (por ejemplo `10.10.20.5`), debes cambiar `SRV_IPS` en el bloque de la Parte 7 de configuración en las dos Raspberry Pi.
 
 ## Ejecutar el cliente
 
-En una **tercera terminal**, desde `app-go`:
+En **Cliente 1** y **Cliente 2** se ejecuta exactamente el mismo comando:
 
 ```bash
-go run ./cmd/client
+cd MaiZap/app-go
+go run ./cmd/client -host 10.10.20.2 -port 8080
 ```
 
-Para conectarse a un servidor en otro equipo:
+### Verificación desde cada cliente
 
-```bash
-go run ./cmd/client -host 192.168.1.20 -port 9000
-```
+* **Windows (PowerShell):**
+  ```powershell
+  ping 10.10.20.2
+  Test-NetConnection 10.10.20.2 -Port 8080
+  ```
+* **Linux (Debian / Arch):**
+  ```bash
+  ping -c 4 10.10.20.2
+  nc -zv 10.10.20.2 8080
+  ```
 
 Al iniciar, el cliente comprueba la conexión con `GET /health`. Si el servidor no responde, lo informa y permite reintentar desde la opción `3) Probar conexión con el servidor`.
 
@@ -187,6 +211,29 @@ Al iniciar, el cliente comprueba la conexión con `GET /health`. Si el servidor 
 3. `1) Redactar y enviar mensaje`. Los destinatarios se separan con comas. El cuerpo puede ocupar varias líneas y termina con una línea que contenga solo un punto (`.`).
 4. `2) Bandeja de entrada` y `3) Mensajes enviados` muestran el ID de cada mensaje (por ejemplo, `MSG-000003`), que se usa en `4) Leer` y `5) Eliminar`.
 
+## Opcional: Ejecución local en una sola computadora
+
+Si quieres probar todo el sistema en una única máquina sin conectarte a la red del laboratorio, abre tres terminales usando `127.0.0.1`:
+
+```bash
+# Terminal 1: auth-service (127.0.0.1:8000)
+cd MaiZap/auth-service && source .venv/bin/activate
+set -a && source .env && set +a
+uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+```bash
+# Terminal 2: servidor Go (127.0.0.1:8080)
+cd MaiZap/app-go
+go run ./cmd/server -host 127.0.0.1 -port 8080 -auth-url [http://127.0.0.1:8000](http://127.0.0.1:8000)
+```
+
+```bash
+# Terminal 3: cliente Go (127.0.0.1:8080)
+cd MaiZap/app-go
+go run ./cmd/client -host 127.0.0.1 -port 8080
+```
+
 ## Dirección IP, puerto y parámetros configurables
 
 Cada parámetro se puede indicar con una **opción de línea de comandos** o con una **variable de entorno**. La opción de línea de comandos tiene prioridad.
@@ -195,30 +242,31 @@ Cada parámetro se puede indicar con una **opción de línea de comandos** o con
 
 | Variable de entorno | Valor por defecto | Descripción |
 |---------------------|-------------------|-------------|
-| `AUTH_HOST` | `127.0.0.1` | IP en la que escucha FastAPI (`0.0.0.0` para todas las interfaces) |
+| `AUTH_HOST` | `127.0.0.1` | IP en la que escucha FastAPI (`127.0.0.1` recomendado; solo lo consume el servidor Go) |
 | `AUTH_PORT` | `8000` | Puerto TCP del servicio de autenticación |
 | `AUTH_SECRET_KEY` | *(obligatoria)* | Clave secreta de al menos 32 caracteres para firmar los JWT |
-| `AUTH_DB_PATH` | `data/auth.db` | Ruta de la base de datos SQLite de credenciales |
+| `AUTH_DB_PATH` | `../app-go/data/maizap.json` | Ruta al archivo JSON unificado (compartido con `app-go` mediante la clave `auth_users`) |
 | `AUTH_TOKEN_TTL_MINUTES` | `30` | Tiempo de vigencia del token JWT en minutos |
-| `AUTH_ADMIN_USER` | `admin` | Usuario administrador creado automáticamente al iniciar |
+| `AUTH_ADMIN_USER` | `admin@maizap.com` | Usuario administrador creado automáticamente al iniciar |
 | `AUTH_ADMIN_PASSWORD` | *(configurable)* | Contraseña inicial del administrador |
 
 **Servidor de Correo (`app-go`)**
 
 | Opción | Variable de entorno | Valor por defecto | Descripción |
 |--------|---------------------|-------------------|-------------|
-| `-host` | `MAIZAP_HOST` | `127.0.0.1` | IP en la que escucha (`0.0.0.0` para todas las interfaces) |
+| `-host` | `MAIZAP_HOST` | `127.0.0.1` | IP en la que escucha (`0.0.0.0` para aceptar clientes en red) |
 | `-port` | `MAIZAP_PORT` | `8080` | Puerto TCP (1-65535) |
 | `-auth-url` | `AUTH_SERVICE_URL` | `http://127.0.0.1:8000` | URL base del microservicio FastAPI de autenticación |
-| `-data` | `MAIZAP_DATA` | `data/maizap.json` | Archivo JSON donde se guardan los datos de buzones |
+| `-data` | `MAIZAP_DATA` | `data/maizap.json` | Archivo JSON donde se guardan los datos de buzones y `auth_users` |
 | `-seed` | `MAIZAP_SEED` | `data/seed.json` | Datos iniciales, copiados solo si el archivo de datos no existe |
 | `-session-ttl` | `MAIZAP_SESSION_TTL` | `30m` | Inactividad máxima antes de que expire una sesión (mínimo `1m`) |
+| *(N/A)* | `MAIZAP_ENCRYPTION_KEY` | *(clave dev por defecto)* | Clave para derivar el cifrado AES-256-GCM del cuerpo de los mensajes |
 
 **Cliente (`app-go`)**
 
 | Opción | Variable de entorno | Valor por defecto | Descripción |
 |--------|---------------------|-------------------|-------------|
-| `-host` | `MAIZAP_SERVER_HOST` | `127.0.0.1` | IP del servidor |
+| `-host` | `MAIZAP_SERVER_HOST` | `127.0.0.1` | IP del servidor (`10.10.20.2` en el laboratorio) |
 | `-port` | `MAIZAP_SERVER_PORT` | `8080` | Puerto del servidor |
 | `-timeout` | `MAIZAP_TIMEOUT` | `5s` | Tiempo máximo de espera por solicitud |
 
@@ -232,21 +280,9 @@ go run ./cmd/server -h
 go run ./cmd/client -h
 ```
 
-Ejemplo con variables de entorno en Linux o macOS:
-
-```bash
-MAIZAP_PORT=9000 AUTH_SERVICE_URL=http://127.0.0.1:8000 go run ./cmd/server
-```
-
-Ejemplo en PowerShell:
-
-```powershell
-$env:MAIZAP_PORT="9000"; $env:AUTH_SERVICE_URL="http://127.0.0.1:8000"; go run ./cmd/server
-```
-
 ## Datos y archivos de prueba
 
-`app-go/data/seed.json` contiene datos ficticios para el directorio y buzones iniciales. En el primer arranque el servidor lo copia a `app-go/data/maizap.json`. Este segundo archivo y la base `auth-service/data/auth.db` son los que se modifican durante el uso y Git los ignora.
+`app-go/data/seed.json` contiene datos ficticios para el directorio y buzones iniciales. En el primer arranque el servidor lo copia a `app-go/data/maizap.json`. Este archivo almacena de forma unificada los usuarios de dominio (`users`), mensajes cifrados (`messages`), entradas de buzón (`entries`) y credenciales (`auth_users`), y está excluido de Git mediante `.gitignore`.
 
 | ID | Nombre | Correo | Sede | Rol | Estado |
 |----|--------|--------|------|-----|--------|
@@ -255,18 +291,16 @@ $env:MAIZAP_PORT="9000"; $env:AUTH_SERVICE_URL="http://127.0.0.1:8000"; go run .
 | USR-0003 | Luis Paredes | `luis.paredes@maizap.com` | B | usuario | activo |
 | USR-0004 | Marta Ruiz | `marta.ruiz@maizap.com` | B | usuario | **desactivado** (sirve para probar el error 403) |
 
-También incluye dos mensajes (`MSG-000001` y `MSG-000002`) entre Ana y Luis, con copia al administrador, para que las bandejas no empiecen vacías. Al iniciar `auth-service`, además se crea automáticamente el usuario administrador configurado en `AUTH_ADMIN_USER` / `AUTH_ADMIN_PASSWORD`.
-
-Para **reiniciar los datos** a su estado inicial, detenga ambos servidores y borre `app-go/data/maizap.json` y `auth-service/data/auth.db`:
+Para **reiniciar los datos** a su estado inicial, detenga ambos servidores y borre `app-go/data/maizap.json`:
 
 ```bash
-rm app-go/data/maizap.json auth-service/data/auth.db
+rm -f app-go/data/maizap.json
 ```
 
 Para ejecutar las pruebas automatizadas de ambos componentes:
 
 ```bash
-# Pruebas de autenticación, hashing, JWT y RBAC (17 pruebas)
+# Pruebas de autenticación, hashing, JWT, bloqueo y RBAC
 cd auth-service && python -m pytest -v
 
 # Pruebas de modelos, servicios y recorrido HTTP en Go
@@ -275,11 +309,12 @@ cd app-go && go test -v ./...
 
 ## Guion de demostración
 
-1. **Arranque de servicios**: iniciar `uvicorn` en `auth-service` (`:8000`) y `go run ./cmd/server` en `app-go` (`:8080`), verificando `/health` en ambos.
-2. **Registro con validación de seguridad**: desde el cliente Go (`1) Registrar usuario`), intentar primero una contraseña débil (ej. `12345678`) para demostrar el rechazo, y luego registrar a un colaborador en Sede A y otro en Sede B con contraseña segura (ej. `ClaveSegura2026*`).
-3. **Autenticación y control de acceso (RBAC)**: iniciar sesión con un usuario estándar (`2) Identificarse`), intentar desactivar una cuenta (`7) Desactivar usuario`) y comprobar el rechazo `403 Forbidden`.
-4. **Flujo de mensajería entre sedes**: redactar y enviar un correo (`1) Redactar y enviar mensaje`) de Sede A hacia Sede B, cerrar sesión (`8`), ingresar con el destinatario, revisar `2) Bandeja de entrada`, leer el mensaje (`4`) y eliminarlo (`5`).
-5. **Prueba de credenciales inválidas y cierre**: intentar iniciar sesión con clave errónea (`401 Unauthorized`) y cerrar sesión verificando que el token revocado ya no permite consultar `/api/v1/me`.
+1. **Verificación de red y arranque de servicios**: comprobar en las Raspberry Pi que OSPF esté en estado `Full` (`vtysh -c "show ip ospf neighbor"`), iniciar `uvicorn` en `auth-service` (`127.0.0.1:8000`) y `go run ./cmd/server -host 0.0.0.0 -port 8080 -auth-url http://127.0.0.1:8000` en `10.10.20.2`.
+2. **Conectividad desde clientes**: validar `ping 10.10.20.2` y puerto `8080` desde Cliente 1 y Cliente 2, e iniciar `./cmd/client -host 10.10.20.2 -port 8080`.
+3. **Registro con validación de seguridad**: desde el cliente Go (`1) Registrar usuario`), intentar primero una contraseña débil (ej. `12345678`) para demostrar el rechazo, y luego registrar un colaborador en Sede A y otro en Sede B con contraseña segura (ej. `ClaveSegura2026*`).
+4. **Autenticación y control de acceso (RBAC)**: iniciar sesión con un usuario estándar (`2) Identificarse`), intentar desactivar una cuenta (`7) Desactivar usuario`) y comprobar el rechazo `403 Forbidden`.
+5. **Flujo de mensajería entre sedes**: redactar y enviar un correo (`1) Redactar y enviar mensaje`) de Sede A hacia Sede B, cerrar sesión (`8`), ingresar con el destinatario en Cliente 2, revisar `2) Bandeja de entrada`, leer el mensaje (`4`) y eliminarlo (`5`).
+6. **Prueba de credenciales inválidas y cierre**: intentar iniciar sesión con clave errónea (`401 Unauthorized`) y cerrar sesión verificando que el token revocado ya no permite consultar `/api/v1/me`.
 
 ## API de los servidores
 
@@ -323,7 +358,7 @@ Las rutas protegidas requieren el encabezado `Authorization: Bearer <token>`, co
 Ejemplo con `curl`, con ambos servidores en ejecución:
 
 ```bash
-curl -s -X POST http://127.0.0.1:8080/api/v1/sessions -H "Content-Type: application/json" -d '{"email":"admin","password":"AdminMaiZap2026*"}'
+curl -s -X POST [http://127.0.0.1:8080/api/v1/sessions](http://127.0.0.1:8080/api/v1/sessions) -H "Content-Type: application/json" -d '{"email":"admin@maizap.com","password":"AdminMaiZap2026*"}'
 ```
 
 ## Estructura de carpetas
@@ -338,14 +373,14 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/sessions -H "Content-Type: applicat
 │   │   ├── models/                Entidades: User, Message, Envelope, MailboxEntry, Session
 │   │   ├── services/              Lógica de negocio: usuarios, correo y adaptador FastAPIAuthenticator
 │   │   ├── handlers/              Rutas HTTP, autorización por token y respuestas JSON
-│   │   ├── storage/               Persistencia en archivo JSON con escritura atómica
+│   │   ├── storage/               Persistencia JSON unificada (AES-256-GCM + preservación de auth_users)
 │   │   ├── protocol/              Contrato de mensajes compartido por cliente y servidor
 │   │   ├── client/                Cliente HTTP y menús de consola
 │   │   ├── config/                Opciones y variables de entorno (IP, puerto, AUTH_SERVICE_URL)
 │   │   └── apperr/                Tipo de error de la aplicación con categorías
 │   ├── data/
 │   │   └── seed.json              Datos de prueba
-│   ├── go.mod
+│   ├── go.mod                     Go 1.27.0
 │   └── README.md
 ├── auth-service/
 │   ├── app/
@@ -353,10 +388,10 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/sessions -H "Content-Type: applicat
 │   │   ├── main.py                App FastAPI, bootstrap admin y manejador sanitizado de errores 422
 │   │   ├── models.py              Esquemas Pydantic y validación de complejidad de contraseñas
 │   │   ├── routes.py              Endpoints /auth/register, /auth/login, /auth/validate y RBAC
-│   │   ├── security.py            Hashing bcrypt y generación/verificación de JWT (HS256)
-│   │   └── storage.py             Persistencia SQLite con consultas parametrizadas
+│   │   ├── security.py            Hashing bcrypt, soporte 2FA (pyotp) y JWT (HS256)
+│   │   └── storage.py             Persistencia en maizap.json (clave auth_users) con bloqueo por fuerza bruta
 │   ├── tests/
-│   │   └── test_auth.py           Suite de 17 pruebas automatizadas (pytest)
+│   │   └── test_auth.py           Suite de pruebas automatizadas (pytest)
 │   ├── requirements.txt
 │   └── README.md
 ├── docs/
@@ -365,15 +400,17 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/sessions -H "Content-Type: applicat
 │   ├── addressing/                Plan de direccionamiento VLSM y tabla de VLAN
 │   ├── configs/                   Configuraciones de switches y routers de cada sede
 │   └── diagrams/                  Diagramas, prototipo en Packet Tracer y evidencias
+├── go.work                        Workspace alineado con Go 1.27.0
 ├── .gitignore
 ├── LICENSE
 └── README.md
 ```
+[cite: 3]
 
 ## Limitaciones conocidas
 
-- **Almacenamiento en archivo JSON y SQLite local**: adecuado para el entorno de laboratorio y demostración multi-sede, pero no diseñado para alta concurrencia distribuida a gran escala. Cada escritura en `app-go` reescribe el archivo JSON de forma atómica (archivo temporal y luego reemplazo).
-- **HTTP sin cifrar**: la comunicación local entre cliente, servidor Go y FastAPI utiliza HTTP plano. En un despliegue productivo entre sedes debe encapsularse sobre HTTPS / TLS.
+- **Almacenamiento en archivo JSON unificado**: adecuado para el entorno de laboratorio y demostración multi-sede, pero no diseñado para alta concurrencia distribuida a gran escala. Cada escritura reescribe el archivo JSON de forma atómica (archivo temporal y luego reemplazo).
+- **HTTP sin cifrar**: la comunicación entre cliente, servidor Go y FastAPI utiliza HTTP plano. En un despliegue productivo entre sedes debe encapsularse sobre HTTPS / TLS.
 - **Revocación local en memoria del lado de Go**: aunque los JWT tienen expiración verificada criptográficamente por FastAPI, la lista de tokens cerrados explícitamente mediante `DELETE /api/v1/sessions/current` se mantiene en memoria en el servidor Go.
 - **Sin archivos adjuntos, sin respuestas en hilo, sin búsqueda ni paginación** de mensajes.
 - **Eliminación lógica**: el mensaje desaparece solo del buzón de quien lo elimina y no existe una papelera para recuperarlo.
@@ -388,6 +425,6 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/sessions -H "Content-Type: applicat
 
 **Licencia**: [MIT](LICENSE), © 2026 Emilio Cuenca, Danna Simaluisa y Camila Villagran. Se eligió MIT porque es una licencia breve y permisiva, adecuada para un proyecto académico que se puede reutilizar citando a sus autores.
 
-**Créditos**: el módulo `app-go` usa exclusivamente la biblioteca estándar de Go (`net/http`, `encoding/json`, `flag`, `sync`, `unicode`, entre otras). El módulo `auth-service` utiliza `FastAPI`, `Uvicorn`, `Pydantic`, `PyJWT` y `bcrypt` bajo sus respectivas licencias open-source.
+**Créditos**: el módulo `app-go` usa exclusivamente la biblioteca estándar de Go (`net/http`, `encoding/json`, `crypto/aes`, `crypto/cipher`, `flag`, `sync`, `unicode`, entre otras). El módulo `auth-service` utiliza `FastAPI`, `Uvicorn`, `Pydantic`, `PyJWT`, `bcrypt` y `pyotp` bajo sus respectivas licencias open-source.
 
 **Declaración de uso de herramientas de inteligencia artificial**: el equipo utilizó un asistente de IA generativa como herramienta de apoyo para proponer la estructura inicial del código, redactar borradores de documentación y sugerir casos de prueba. Los integrantes revisaron, ejecutaron y validaron todo el contenido generado y lo adaptaron a los requisitos del proyecto. Los autores del trabajo son los integrantes del equipo, que son responsables de su contenido y pueden explicarlo.
