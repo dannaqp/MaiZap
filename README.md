@@ -30,8 +30,8 @@ El servidor de correo (`app-go`), el servicio de autenticación (`auth-service`)
 
 MaiZap reemplaza los canales informales de comunicación entre las dos sedes de la empresa con un canal corporativo propio y trazable:
 
-- **Servicio de autenticación (`auth-service`)**: microservicio REST en Python con FastAPI que gestiona el registro de credenciales, hashing con `bcrypt`, emisión de tokens **JWT (HS256)** con expiración configurable, bloqueo por intentos fallidos, soporte **2FA (`pyotp`)**, control de acceso basado en roles (**RBAC**) y validación de sesiones. Persiste los registros en el bloque `auth_users` del archivo JSON unificado (`app-go/data/maizap.json`).
-- **Servidor de correo (`app-go/cmd/server`)**: recibe las solicitudes, valida los datos, delega la autenticación y verificación de tokens a FastAPI mediante `services.FastAPIAuthenticator`, aplica las reglas de negocio (destinatarios válidos, permisos sobre cada mensaje, eliminación lógica), cifra el cuerpo de los mensajes en reposo (**AES-256-GCM**) y guarda la información de buzones en `app-go/data/maizap.json` preservando el bloque `auth_users`.
+- **Servicio de autenticación (`auth-service`)**: microservicio REST en Python con FastAPI que gestiona el registro de credenciales, hashing con `bcrypt`, emisión de tokens **JWT (HS256)** con expiración configurable, bloqueo por intentos fallidos (`10` intentos / `30` minutos), soporte **2FA (`pyotp`)**, control de acceso basado en roles (**RBAC**) y validación de sesiones. No utiliza SQL ni SQLite: guarda las cuentas en la clave `auth_users` del archivo JSON unificado (`app-go/data/maizap.json`).
+- **Servidor de correo (`app-go/cmd/server`)**: recibe las solicitudes, valida los datos, delega la autenticación y verificación de tokens a FastAPI mediante `services.FastAPIAuthenticator`, aplica las reglas de negocio (destinatarios válidos, permisos sobre cada mensaje, eliminación lógica), cifra el cuerpo de los mensajes en reposo con **AES-256-GCM** y persiste los buzones en `app-go/data/maizap.json` preservando el bloque `auth_users`.
 - **Cliente (`app-go/cmd/client`)**: aplicación de consola con menús. Envía solicitudes HTTP al servidor y muestra las respuestas y los errores en lenguaje claro.
 
 ## Funcionalidades implementadas
@@ -95,7 +95,7 @@ python --version
 ## Instalación
 
 ```bash
-git clone [https://github.com/dannaqp/MaiZap.git](https://github.com/dannaqp/MaiZap.git)
+git clone https://github.com/dannaqp/MaiZap.git
 cd MaiZap
 ```
 
@@ -147,7 +147,7 @@ La documentación interactiva Swagger queda disponible localmente en `http://127
 
 ```bash
 cd MaiZap/app-go
-go run ./cmd/server -host 0.0.0.0 -port 8080 -auth-url [http://127.0.0.1:8000](http://127.0.0.1:8000)
+go run ./cmd/server -host 0.0.0.0 -port 8080 -auth-url http://127.0.0.1:8000
 ```
 
 **Abrir el puerto `8080` en el firewall del servidor**
@@ -225,7 +225,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```bash
 # Terminal 2: servidor Go (127.0.0.1:8080)
 cd MaiZap/app-go
-go run ./cmd/server -host 127.0.0.1 -port 8080 -auth-url [http://127.0.0.1:8000](http://127.0.0.1:8000)
+go run ./cmd/server -host 127.0.0.1 -port 8080 -auth-url http://127.0.0.1:8000
 ```
 
 ```bash
@@ -282,16 +282,20 @@ go run ./cmd/client -h
 
 ## Datos y archivos de prueba
 
-`app-go/data/seed.json` contiene datos ficticios para el directorio y buzones iniciales. En el primer arranque el servidor lo copia a `app-go/data/maizap.json`. Este archivo almacena de forma unificada los usuarios de dominio (`users`), mensajes cifrados (`messages`), entradas de buzón (`entries`) y credenciales (`auth_users`), y está excluido de Git mediante `.gitignore`.
+Los datos de la aplicación se almacenan exclusivamente en formato JSON en **`app-go/data/maizap.json`** (no se utiliza SQLite ni `auth.db`). Este único archivo reúne los usuarios de dominio (`users`), los mensajes cifrados (`messages`), las entradas de buzón (`entries`) y las credenciales gestionadas por FastAPI (`auth_users`). Git lo ignora mediante `.gitignore`.
 
-| ID | Nombre | Correo | Sede | Rol | Estado |
-|----|--------|--------|------|-----|--------|
-| USR-0001 | Administrador TI | `admin@maizap.com` | A | administrador | activo |
-| USR-0002 | Ana Torres | `ana.torres@maizap.com` | A | usuario | activo |
-| USR-0003 | Luis Paredes | `luis.paredes@maizap.com` | B | usuario | activo |
-| USR-0004 | Marta Ruiz | `marta.ruiz@maizap.com` | B | usuario | **desactivado** (sirve para probar el error 403) |
+*(Si el archivo `app-go/data/maizap.json` no existe en el primer arranque, el servidor Go puede inicializarlo a partir de `app-go/data/seed.json`).*
 
-Para **reiniciar los datos** a su estado inicial, detenga ambos servidores y borre `app-go/data/maizap.json`:
+**Usuarios registrados actualmente en el entorno de pruebas (`app-go/data/maizap.json`):**
+
+| ID | Nombre | Correo | Sede | Área | Rol | Estado |
+|----|--------|--------|------|------|-----|--------|
+| `USR-0001` | Administrador TI | `admin@maizap.com` | A | Operaciones | usuario *(ajustar a `administrador` para pruebas RBAC)* | activo |
+| `USR-0002` | Danna Simaluisa | `dannas@maizap.com` | B | Financiero | usuario | activo |
+
+No hay mensajes iniciales (`messages: []`, `entries: []`); se generan al probar el envío entre Sede A y Sede B desde el cliente.
+
+Para **reiniciar los datos** a cero, detén ambos servidores y borra únicamente el archivo JSON:
 
 ```bash
 rm -f app-go/data/maizap.json
@@ -299,11 +303,13 @@ rm -f app-go/data/maizap.json
 
 Para ejecutar las pruebas automatizadas de ambos componentes:
 
+Pruebas de autenticación, hashing, JWT, bloqueo y RBAC
 ```bash
-# Pruebas de autenticación, hashing, JWT, bloqueo y RBAC
-cd auth-service && python -m pytest -v
+cd auth-service && source .venv/bin/activate && python -m pytest -v
+```
 
-# Pruebas de modelos, servicios y recorrido HTTP en Go
+Pruebas de modelos, servicios y recorrido HTTP en Go
+```bash
 cd app-go && go test -v ./...
 ```
 
@@ -367,40 +373,52 @@ curl -s -X POST [http://127.0.0.1:8080/api/v1/sessions](http://127.0.0.1:8080/ap
 .
 ├── app-go/
 │   ├── cmd/
-│   │   ├── client/main.go         Punto de entrada del cliente de consola
-│   │   └── server/main.go         Punto de entrada del servidor HTTP
+│   │   ├── client/
+│   │   │   └── main.go                  Punto de entrada del cliente de consola
+│   │   └── server/
+│   │       └── main.go                  Punto de entrada del servidor HTTP
 │   ├── internal/
-│   │   ├── models/                Entidades: User, Message, Envelope, MailboxEntry, Session
-│   │   ├── services/              Lógica de negocio: usuarios, correo y adaptador FastAPIAuthenticator
-│   │   ├── handlers/              Rutas HTTP, autorización por token y respuestas JSON
-│   │   ├── storage/               Persistencia JSON unificada (AES-256-GCM + preservación de auth_users)
-│   │   ├── protocol/              Contrato de mensajes compartido por cliente y servidor
-│   │   ├── client/                Cliente HTTP y menús de consola
-│   │   ├── config/                Opciones y variables de entorno (IP, puerto, AUTH_SERVICE_URL)
-│   │   └── apperr/                Tipo de error de la aplicación con categorías
+│   │   ├── apperr/                      Tipo de error de la aplicación con categorías
+│   │   ├── client/                      Cliente HTTP (api.go) y menús de consola (console.go)
+│   │   ├── config/                      Opciones y variables de entorno (IP, puerto, AUTH_SERVICE_URL)
+│   │   ├── handlers/                    Rutas HTTP, autorización por token y respuestas JSON
+│   │   ├── models/                      Entidades: User, Message, Envelope, MailboxEntry, Session
+│   │   ├── protocol/                    Contrato de mensajes compartido por cliente y servidor
+│   │   ├── services/                    Lógica de negocio: usuarios, correo y FastAPIAuthenticator
+│   │   └── storage/                     Persistencia JSON unificada (records.go, json_store.go con AES-256-GCM y auth_users)
 │   ├── data/
-│   │   └── seed.json              Datos de prueba
-│   ├── go.mod                     Go 1.27.0
+│   │   └── seed.json                    Datos semilla opcionales (maizap.json se ignora en Git)
+│   ├── go.mod                           Módulo Go (go 1.27.0)
 │   └── README.md
 ├── auth-service/
 │   ├── app/
-│   │   ├── config.py              Configuración mediante variables de entorno
-│   │   ├── main.py                App FastAPI, bootstrap admin y manejador sanitizado de errores 422
-│   │   ├── models.py              Esquemas Pydantic y validación de complejidad de contraseñas
-│   │   ├── routes.py              Endpoints /auth/register, /auth/login, /auth/validate y RBAC
-│   │   ├── security.py            Hashing bcrypt, soporte 2FA (pyotp) y JWT (HS256)
-│   │   └── storage.py             Persistencia en maizap.json (clave auth_users) con bloqueo por fuerza bruta
+│   │   ├── config.py                    Configuración mediante variables de entorno
+│   │   ├── main.py                      App FastAPI, bootstrap admin y manejador sanitizado de errores 422
+│   │   ├── models.py                    Esquemas Pydantic y validación de complejidad de contraseñas
+│   │   ├── routes.py                    Endpoints /auth/register, /auth/login, /auth/validate y RBAC
+│   │   ├── security.py                  Hashing bcrypt, soporte 2FA (pyotp) y JWT (HS256)
+│   │   └── storage.py                   Persistencia JSON en app-go/data/maizap.json (clave auth_users)
 │   ├── tests/
-│   │   └── test_auth.py           Suite de pruebas automatizadas (pytest)
-│   ├── requirements.txt
+│   │   └── test_auth.py                 Suite de pruebas automatizadas (pytest)
+│   ├── requirements.txt                 Dependencias (fastapi, uvicorn, pydantic, bcrypt, PyJWT, pyotp, pytest, httpx)
 │   └── README.md
 ├── docs/
-│   └── documentacion-tecnica.md   Base de la documentación técnica (exportar a PDF)
-├── network/                       Componente de red: VLSM, VLAN, configuraciones y diagramas
-│   ├── addressing/                Plan de direccionamiento VLSM y tabla de VLAN
-│   ├── configs/                   Configuraciones de switches y routers de cada sede
-│   └── diagrams/                  Diagramas, prototipo en Packet Tracer y evidencias
-├── go.work                        Workspace alineado con Go 1.27.0
+│   └── documentacion-tecnica.md         Documentación técnica del proyecto
+├── network/                             Componente de red multi-sede
+│   ├── addressing/                      Plan de direccionamiento VLSM y tabla de VLAN
+│   ├── configs/                         Configuraciones de switches y routers (Sede A y Sede B)
+│   └── diagrams/                        Diagramas, prototipo en Packet Tracer y evidencias
+├── research/                            Medición de tiempos y análisis estadístico
+│   ├── medir_tiempos.py                 Script de pruebas de rendimiento y generación de tablas
+│   └── resultados/
+│       └── 20261214_191458_sedeA/
+│           ├── datos_crudos.csv         Mediciones sin procesar
+│           ├── resumen.csv              Estadísticas descriptivas generales
+│           ├── tabla_frecuencias_bandeja.csv
+│           ├── tabla_frecuencias_enviar.csv
+│           ├── tabla_frecuencias_leer.csv
+│           └── tabla_frecuencias_login.csv
+├── go.work                              Workspace alineado con Go 1.27.0
 ├── .gitignore
 ├── LICENSE
 └── README.md
