@@ -225,7 +225,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```bash
 # Terminal 2: servidor Go (127.0.0.1:8080)
 cd MaiZap/app-go
-go run ./cmd/server -host 127.0.0.1 -port 8080 -auth-url [http://127.0.0.1:8000](http://127.0.0.1:8000)
+go run ./cmd/server -host 127.0.0.1 -port 8080 -auth-url http://127.0.0.1:8000
 ```
 
 ```bash
